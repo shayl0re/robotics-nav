@@ -84,15 +84,15 @@ Full table: `results/benchmark.md` / `results/benchmark.csv`.
 - **INT8 quantization shrinks the model** 3.9x versus ONNX FP32 (11.5 vs 44.7 MB) for a 1.6-point mAP drop, but was only about 13% faster on this CPU. Larger INT8 speedups need hardware support, such as TensorRT on a Jetson.
 - **ONNX Runtime was slower than PyTorch** on this CPU (3.0 vs 5.1 FPS); its threading was not tuned.
 
-### Real-scene check (web photos, 15 images, 5 per class, v2 model, conf 0.25)
+### Real-scene check (web photos, 13 images, v2 model, conf 0.25)
 
 Annotated outputs are in `results/*_annotated.jpg` (labels like `Cone, 1.3m`). The photos come from web searches, so camera and field of view are unknown.
 
 | Class | Result |
 |---|---|
-| Stop sign | Detected in 5 of 5 photos, one sign each, distances 3.5 - 5.9 m. One false positive (a small blue sign labelled `Cone, 10.5 m`). |
+| Stop sign | Detected in 6 of 6 photos, one sign each, distances 3.5 - 5.9 m. One false positive (a small blue sign labelled `Cone, 10.5 m`). |
 | Barrier | Detected in all 5 photos. In long rows only part of the row is boxed, and boxes sometimes group several barriers. A white fence was also labelled barrier. |
-| Cone | v1 detected **no cones**. v2 detects some: about 5 of the 25-30 visible cones, in 3 of 5 photos. Cones in the other two photos were missed, and one photo got a whole-image `Barrier` false positive. |
+| Cone | v1 detected **no cones**. v2 detects some: about 5 of the 25-30 visible cones, in 2 of 5 photos. Cones in the other two photos were missed, and one photo got a whole-image `Barrier` false positive. |
 
 **Reading of the results:** transfer learning works well for classes with real-scene data (barrier) and for classes COCO already knew (stop sign). Cones are the weak point because the only cone dataset available consists of crops; copy-paste augmentation moved cone detection from none to partial, but recall is still low. A cone dataset with real street scenes would be the main improvement.
 
