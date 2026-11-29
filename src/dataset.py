@@ -11,6 +11,13 @@ python src/dataset.py --roboflow ws1/traffic-cones/3 --roboflow ws2/stop-signs/1
 
 # or merge folders you already downloaded (each must contain data.yaml)
 python src/dataset.py --local data/raw/cones --local data/raw/signs
+
+# when a dataset's class names are meaningless (e.g. '3', 'object'), force the mapping:
+#   SOURCE=label           every class in that dataset becomes <label>
+#   SOURCE=label:2         only class id 2 becomes <label>   (ids: 2,3)
+# labels: cone, barrier, stop_sign
+python src/dataset.py --local data/raw/cones --local data/raw/signs=stop_sign \
+    --local data/raw/barricade=barrier:2
 """
 import argparse
 import os
@@ -67,17 +74,35 @@ def convert_line(line: str, idmap: dict):
     return f"{new} {x:.6f} {y:.6f} {w:.6f} {h:.6f}"
 
 
+def parse_spec(spec: str):
+    """'path_or_ws/proj/ver[=label[:id,id]]' -> (base, override). override = (class_idx, ids|None)."""
+    base, _, ov = spec.partition("=")
+    if not ov:
+        return base, None
+    label, _, ids = ov.partition(":")
+    label = label.strip().lower().replace("_", " ")
+    if label not in CLASSES:
+        sys.exit(f"Unknown label '{label}' in '{spec}'. Use one of: cone, barrier, stop_sign")
+    return base, (CLASSES.index(label), {int(i) for i in ids.split(",")} if ids else None)
+
+
 def merge(sources, out: Path) -> Path:
+    """sources: list of (folder, override) where override is None or (class_idx, ids|None)."""
     out = Path(out)
     if out.exists():
         shutil.rmtree(out)
     counts = {s: [0] * len(CLASSES) for s in ("train", "val", "test")}
     images = {s: 0 for s in counts}
 
-    for i, src in enumerate(map(Path, sources)):
+    for i, (src, override) in enumerate(sources):
+        src = Path(src)
         names = load_names(src)
-        idmap = {cid: map_name(n) for cid, n in names.items() if map_name(n) is not None}
-        kept = {names[c]: CLASSES[m] for c, m in idmap.items()}
+        if override:
+            target, ids = override
+            idmap = {cid: target for cid in names if ids is None or cid in ids}
+        else:
+            idmap = {cid: map_name(n) for cid, n in names.items() if map_name(n) is not None}
+        kept = {f"{c}:{names[c]}": CLASSES[m] for c, m in idmap.items()}
         print(f"[{src.name}] using: {kept if kept else 'NOTHING (no matching classes!)'}")
         for folder, split in SPLIT_ALIASES.items():
             img_dir, lbl_dir = src / folder / "images", src / folder / "labels"
@@ -137,12 +162,16 @@ def main():
     ap.add_argument("--out", default="data/merged")
     a = ap.parse_args()
 
-    sources = [Path(p) for p in a.local]
+    sources = []
+    for spec in a.local:
+        base, ov = parse_spec(spec)
+        sources.append((Path(base), ov))
     if a.roboflow:
         if not a.api_key:
             sys.exit("Set --api-key or ROBOFLOW_API_KEY to download from Roboflow.")
         for spec in a.roboflow:
-            sources.append(download(spec, a.api_key, Path(a.raw)))
+            base, ov = parse_spec(spec)
+            sources.append((download(base, a.api_key, Path(a.raw)), ov))
     if not sources:
         sys.exit("Give at least one --roboflow or --local source.")
     print("data.yaml written to:", merge(sources, Path(a.out)))
