@@ -20,6 +20,7 @@ import torch
 import torch.nn as nn
 import torch.nn.utils.prune as prune
 import yaml
+from onnxruntime.quantization import CalibrationDataReader, QuantFormat, QuantType, quantize_static
 from ultralytics import YOLO
 
 IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp"}
@@ -72,7 +73,7 @@ def export_onnx(pt, imgsz):
     return YOLO(pt).export(format="onnx", imgsz=imgsz, opset=17, dynamic=False, simplify=False)
 
 
-class Calib(ort.quantization.CalibrationDataReader):
+class Calib(CalibrationDataReader):
     def __init__(self, onnx_path, files, imgsz):
         sess = ort.InferenceSession(onnx_path, providers=["CPUExecutionProvider"])
         self.name, self.imgsz, self.it = sess.get_inputs()[0].name, imgsz, iter(files)
@@ -88,7 +89,6 @@ class Calib(ort.quantization.CalibrationDataReader):
 
 def quantize_int8(onnx_fp32, files, imgsz):
     """Static INT8 post-training quantization of Conv layers (detect-head maths stays FP32)."""
-    from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
     out = str(Path(onnx_fp32).with_name(Path(onnx_fp32).stem + "_int8.onnx"))
     quantize_static(onnx_fp32, out, Calib(onnx_fp32, files, imgsz),
                     quant_format=QuantFormat.QDQ, op_types_to_quantize=["Conv"],
@@ -131,22 +131,31 @@ def main():
     map_dev = "0" if gpu else "cpu"
 
     print("Exporting ONNX + INT8 ...")
-    onnx32 = export_onnx(a.baseline, a.imgsz)
-    onnx8 = quantize_int8(onnx32, files[:a.calib_images], a.imgsz)
-    print(f"Pruning {a.prune:.0%} ...")
-    pruned, sparsity = prune_model(a.baseline, a.prune)
-    print(f"  actual conv sparsity: {sparsity:.1%}")
+    onnx32 = onnx8 = pruned = None
+    try:
+        onnx32 = export_onnx(a.baseline, a.imgsz)
+        onnx8 = quantize_int8(onnx32, files[:a.calib_images], a.imgsz)
+    except Exception as e:
+        print(f"  ONNX / INT8 step failed ({e}); continuing with the other variants")
+    try:
+        print(f"Pruning {a.prune:.0%} ...")
+        pruned, sparsity = prune_model(a.baseline, a.prune)
+        print(f"  actual conv sparsity: {sparsity:.1%}")
+    except Exception as e:
+        print(f"  pruning failed ({e}); continuing")
 
     cpu, g = ["cpu"], (["0"] if gpu else [])
-    variants = [
-        ("Baseline FP32", a.baseline, False, cpu + g, False),
-        ("FP16", a.baseline, False, g, True),
-        (f"Pruned {int(a.prune * 100)}% (unstructured)", pruned, False, cpu + g, False),
-        ("ONNX FP32", onnx32, True, cpu + (g if ort_gpu else []), False),
-        ("ONNX INT8 (static PTQ)", onnx8, True, cpu, False),
-    ]
+    variants = [("Baseline FP32", a.baseline, False, cpu + g, False)]
+    if gpu:
+        variants.append(("FP16", a.baseline, False, g, True))
     if a.light:
-        variants.insert(1, ("Lightweight backbone FP32", a.light, False, cpu + g, False))
+        variants.append(("Lightweight backbone FP32", a.light, False, cpu + g, False))
+    if pruned:
+        variants.append((f"Pruned {int(a.prune * 100)}% (unstructured)", pruned, False, cpu + g, False))
+    if onnx32:
+        variants.append(("ONNX FP32", onnx32, True, cpu + (g if ort_gpu else []), False))
+    if onnx8:
+        variants.append(("ONNX INT8 (static PTQ)", onnx8, True, cpu, False))
 
     rows = []
     for name, path, is_onnx, devs, half in variants:
