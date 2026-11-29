@@ -3,6 +3,14 @@ __pycache__/
 data/raw/
 data/merged/
 runs/
-*.pt
-*.onnx
+samples/
+samples_raw/
+samples.zip
+results.zip
+weights.zip
 *.mp4
+*.onnx
+*.pt
+# keep the two final trained models (22.5 MB + 6.5 MB)
+!weights/yolov8s_v2.pt
+!weights/yolov8n_v2.pt

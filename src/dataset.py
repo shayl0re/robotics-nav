@@ -93,6 +93,7 @@ def merge(sources, out: Path) -> Path:
         shutil.rmtree(out)
     counts = {s: [0] * len(CLASSES) for s in ("train", "val", "test")}
     images = {s: 0 for s in counts}
+    areas = [[] for _ in CLASSES]   # normalised box areas (train) for the quality check
 
     for i, (src, override) in enumerate(sources):
         src = Path(src)
@@ -123,7 +124,10 @@ def merge(sources, out: Path) -> Path:
                 (out / "labels" / split / (stem + ".txt")).write_text("\n".join(lines) + "\n")
                 images[split] += 1
                 for l in lines:
-                    counts[split][int(l.split()[0])] += 1
+                    c, _, _, bw, bh = l.split()
+                    counts[split][int(c)] += 1
+                    if split == "train":
+                        areas[int(c)].append(float(bw) * float(bh))
 
     if images["train"] == 0 or images["val"] == 0:
         sys.exit("ERROR: merged dataset has no train or val images. Check class names / splits.")
@@ -138,6 +142,11 @@ def merge(sources, out: Path) -> Path:
     for s in counts:
         print(f"  {s:5s}: {images[s]:6d} images | " +
               ", ".join(f"{c}={n}" for c, n in zip(CLASSES, counts[s])))
+    for ci, c in enumerate(CLASSES):
+        if areas[ci]:
+            m = sorted(areas[ci])[len(areas[ci]) // 2]
+            note = "  <-- WARNING: boxes fill most of the image (crop-style data, bad for detection)" if m > 0.4 else ""
+            print(f"  median box area (train) {c}: {m:.3f} of image{note}")
     for ci, c in enumerate(CLASSES):
         if counts["train"][ci] == 0:
             print(f"  WARNING: no '{c}' training boxes - add a dataset containing it.")
