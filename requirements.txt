@@ -1,0 +1,8 @@
+ultralytics>=8.3
+opencv-python
+numpy
+pyyaml
+onnx
+onnxruntime        # CPU benchmarking + INT8 quantization
+roboflow           # only needed for dataset download
+# Optional, for ONNX on GPU:  pip uninstall onnxruntime && pip install onnxruntime-gpu
