@@ -39,13 +39,21 @@ def load_crop(img_path, row):
     x1, y1 = max(int((x - w / 2) * W), 0), max(int((y - h / 2) * H), 0)
     x2, y2 = min(int((x + w / 2) * W), W), min(int((y + h / 2) * H), H)
     c = im[y1:y2, x1:x2]
-    return c if c.shape[0] >= 24 and c.shape[1] >= 12 else None
+    if c.shape[0] < 24 or c.shape[1] < 12:
+        return None
+    m = int(0.08 * min(c.shape[:2]))                  # trim edge pixels (rotation borders live here)
+    c = c[m:c.shape[0] - m, m:c.shape[1] - m]
+    if c.shape[0] < 20 or c.shape[1] < 10:
+        return None
+    if (c.max(axis=2) < 25).mean() > 0.03:            # black padding from rotation augmentation
+        return None
+    return c
 
 
 def paste(bg, crop, taken, rng):
     """Paste one cone crop; returns its pixel box (x1, y1, x2, y2) or None."""
     H, W = bg.shape[:2]
-    ch = int(rng.uniform(0.05, 0.35) * H)
+    ch = min(int(rng.uniform(0.05, 0.35) * H), int(1.5 * crop.shape[0]))   # avoid blurry upscaling
     cw = int(ch * crop.shape[1] / crop.shape[0])
     if ch < 16 or cw < 8 or cw > 0.5 * W:
         return None
@@ -61,11 +69,13 @@ def paste(bg, crop, taken, rng):
     if rng.random() < 0.5:
         patch = patch[:, ::-1]
     patch = np.clip(patch.astype(np.float32) * rng.uniform(0.7, 1.3), 0, 255)
-    b = max(1, int(0.12 * min(ch, cw)))               # feathered edge hides the paste border
+    # oval, feathered mask: no rectangular paste border, crop background fades into the scene
     m = np.zeros((ch, cw), np.float32)
-    m[b:ch - b, b:cw - b] = 1
-    alpha = cv2.GaussianBlur(m, (2 * b + 1, 2 * b + 1), 0)[..., None]
+    cv2.ellipse(m, (cw // 2, ch // 2), (max(1, int(0.46 * cw)), max(1, int(0.48 * ch))), 0, 0, 360, 1.0, -1)
+    k = 2 * max(1, int(0.12 * min(ch, cw))) + 1
+    alpha = cv2.GaussianBlur(m, (k, k), 0)[..., None]
     roi = bg[y1:y1 + ch, x1:x1 + cw].astype(np.float32)
+    patch = np.clip(patch + 0.6 * (roi.mean(axis=(0, 1)) - patch.mean(axis=(0, 1))), 0, 255)  # match local colour
     bg[y1:y1 + ch, x1:x1 + cw] = (alpha * patch + (1 - alpha) * roi).astype(np.uint8)
     return box
 
@@ -104,6 +114,8 @@ def main():
         if bg is None:
             continue
         H, W = bg.shape[:2]
+        if (bg.min(axis=2) > 235).mean() > 0.15 or (bg.max(axis=2) < 25).mean() > 0.10:
+            continue                                  # white catalogue shots / padded images
         rows = read_labels(slf)
         taken = [((float(r[1]) - float(r[3]) / 2) * W, (float(r[2]) - float(r[4]) / 2) * H,
                   (float(r[1]) + float(r[3]) / 2) * W, (float(r[2]) + float(r[4]) / 2) * H) for r in rows]
